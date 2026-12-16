@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14110f">
+<title>MTG Card Scanner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#14110f;--panel:#1f1a16;--line:#3a3129;--ink:#f3ece2;--mute:#a89a8a;--gold:#e0b45a;--ok:#5fd28a;--bad:#ff7a6b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Inter,system-ui,sans-serif;padding-bottom:env(safe-area-inset-bottom);overflow-x:clip}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 14px;cursor:pointer}
+button.pri{background:var(--gold);color:#1a1408;border-color:var(--gold)}
+button.on{border-color:var(--gold);color:var(--gold)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;width:100%}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}
+h1{font:700 20px/1 Cinzel,serif;margin:0;color:var(--gold)}
+#tot{color:var(--mute);font-size:14px;text-align:right}
+#cam{position:relative;width:100%;max-width:640px;margin:0 auto;aspect-ratio:3/4;max-height:60vh;background:#000;overflow:hidden}
+#cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+#ov{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#start{position:absolute;inset:0;display:grid;place-content:center;gap:14px;text-align:center;padding:24px;background:#0a0806}
+#start p{margin:0;color:var(--mute);max-width:32ch}
+#status{position:absolute;left:8px;right:8px;bottom:8px;background:#000b;border-radius:10px;padding:8px 12px;font-size:14px;font-weight:600}
+#ctl{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px 16px;max-width:640px;margin:0 auto}
+#ctl button{flex:1 1 auto}
+#scanBtn{display:none}
+</style>
+<header>
+  <h1>Card Scanner</h1>
+  <div id="tot">0 cards · 0 unique</div>
+</header>
+<div id="cam">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="ov"></canvas>
+  <div id="status" hidden>Starting…</div>
+  <div id="start">
+    <p>Hold a card inside the frame. Only the name bar at the top is read, then matched against every Magic card name.</p>
+    <button class="pri" id="go">Start scanning</button>
+    <p id="load"></p>
+  </div>
+</div>
+<div id="ctl">
+  <button id="autoBtn" class="on">Auto-scan: on</button>
+  <button id="scanBtn" class="pri">Scan card</button>
+  <button id="torchBtn" hidden>Light</button>
+  <button id="undoBtn">Undo last</button>
+</div>
+
+<style>
+#last{display:flex;gap:12px;align-items:center;max-width:640px;margin:0 auto;padding:6px 16px 12px}
+#last img{width:72px;aspect-ratio:63/88;border-radius:5px;background:var(--panel);object-fit:cover;flex:none}
+#last .nm{font-weight:700;font-size:17px}
+#last .sub{color:var(--mute);font-size:14px}
+#last .row{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
+#dbg{display:flex;gap:10px;align-items:center;max-width:640px;margin:0 auto;padding:0 16px 8px;color:var(--mute);font-size:13px}
+#work{height:28px;max-width:55%;border-radius:4px;background:#fff;flex:none}
+</style>
+<section id="last" hidden>
+  <img id="lastImg" alt="">
+  <div>
+    <div class="nm" id="lastName"></div>
+    <div class="sub" id="lastSub"></div>
+    <div class="row"><button id="plusBtn">+1 copy</button><button id="wrongBtn">Wrong card</button></div>
+  </div>
+</section>
+<div id="dbg"><canvas id="work"></canvas><span id="raw">What the camera reads shows here</span></div>
+
+<style>
+main{max-width:640px;margin:0 auto;padding:4px 16px 32px}
+h2{font-size:15px;color:var(--mute);margin:18px 0 8px;font-weight:600}
+#sug{list-style:none;margin:6px 0 0;padding:0}
+#sug li button{width:100%;text-align:left;margin-top:4px;font-weight:400}
+.bar{display:flex;gap:8px}
+.bar select{flex:0 0 120px}
+#list{list-style:none;margin:10px 0 0;padding:0}
+#list li{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+#list .c{flex:none;min-width:36px;text-align:center;font-weight:700;color:var(--gold)}
+#list .nm{flex:1;overflow-wrap:anywhere}
+#list button{min-width:44px;padding:0}
+#empty{color:var(--mute);padding:14px 0}
+.acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.acts button{flex:1 1 140px}
+#msg{color:var(--ok);font-size:14px;min-height:20px;margin-top:8px}
+</style>
+<main>
+  <h2>Add a card by name</h2>
+  <input id="add" placeholder="Type a card name…" autocomplete="off">
+  <ul id="sug"></ul>
+
+  <h2>Your collection</h2>
+  <div class="bar">
+    <input id="filter" placeholder="Search collection" autocomplete="off">
+    <select id="sort" aria-label="Sort">
+      <option value="t">Recent</option>
+      <option value="n">Name</option>
+      <option value="c">Count</option>
+    </select>
+  </div>
+  <ul id="list"></ul>
+  <div id="empty">No cards yet. Start scanning or add one by name.</div>
+  <div class="acts">
+    <button id="csvBtn">Download CSV</button>
+    <button id="copyBtn">Copy list</button>
+    <button id="clearBtn">Clear all</button>
+  </div>
+  <div id="msg"></div>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const video=$('video'), cam=$('cam'), ov=$('ov'), work=$('work'), wctx=work.getContext('2d',{willReadFrequently:true});
+const tmp=document.createElement('canvas'), tctx=tmp.getContext('2d',{willReadFrequently:true});
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- card-name index and fuzzy matching ---------- */
+let E=[], IDX=new Map(), counts=new Uint16Array(0);
+const norm=s=>String(s).normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/æ/gi,'ae').toLowerCase().replace(/[^a-z0-9 ]+/g,' ').replace(/\s+/g,' ').trim();
+function tris(n){const s='  '+n+' ',o=new Set();for(let i=0;i<s.length-2;i++)o.add(s.slice(i,i+3));return o}
+function build(names){
+  E=[];IDX=new Map();
+  for(const full of names){
+    for(const face of full.split(' // ')){
+      const n=norm(face); if(!n) continue;
+      const id=E.length, t=tris(n);
+      E.push({n,full,k:t.size});
+      for(const g of t){let a=IDX.get(g); if(!a) IDX.set(g,a=[]); a.push(id)}
+    }
+  }
+  counts=new Uint16Array(E.length);
+}
+function lev(a,b){
+  const m=a.length,n=b.length; if(!m) return n; if(!n) return m;
+  let p=new Array(n+1),c=new Array(n+1);
+  for(let j=0;j<=n;j++) p[j]=j;
+  for(let i=1;i<=m;i++){c[0]=i;for(let j=1;j<=n;j++) c[j]=Math.min(p[j]+1,c[j-1]+1,p[j-1]+(a[i-1]===b[j-1]?0:1));[p,c]=[c,p]}
+  return p[n];
+}
+const sim=(a,b)=>1-lev(a,b)/Math.max(a.length,b.length);
+function matchList(raw,k=1){
+  const q=norm(raw); if(q.replace(/ /g,'').length<3||!E.length) return [];
+  const t=tris(q), touched=[];
+  for(const g of t){const a=IDX.get(g); if(!a) continue; for(const id of a){if(counts[id]++===0) touched.push(id)}}
+  let cand=[];
+  for(const id of touched){const c=counts[id]; cand.push([c/(t.size+E[id].k-c),id]); counts[id]=0}
+  cand.sort((a,b)=>b[0]-a[0]); cand=cand.slice(0,30);
+  const best=new Map();
+  for(const [,id] of cand){
+    const n=E[id].n; let s=sim(q,n);
+    if(q.length>n.length+1){ // stray text before/after the name
+      s=Math.max(s,sim(q.slice(0,n.length),n)*.96,sim(q.slice(-n.length),n)*.96);
+    }
+    const f=E[id].full; if(!best.has(f)||best.get(f)<s) best.set(f,s);
+  }
+  return [...best].map(([name,score])=>({name,score})).sort((a,b)=>b.score-a.score).slice(0,k);
+}
+
+/* ---------- load card names (cached for 12 days) ---------- */
+const NK='mtgscan.names.v1';
+async function loadNames(){
+  let cached=null; try{cached=JSON.parse(localStorage.getItem(NK)||'null')}catch{}
+  if(cached&&Date.now()-cached.t<12*864e5){build(cached.d);return}
+  try{
+    const r=await fetch('https://api.scryfall.com/catalog/card-names'); const j=await r.json();
+    build(j.data); try{localStorage.setItem(NK,JSON.stringify({t:Date.now(),d:j.data}))}catch{}
+  }catch(e){ if(cached) build(cached.d); else throw e }
+}
+
+/* ---------- collection storage ---------- */
+const CK='mtgscan.collection.v1';
+let col={}, hist=[];
+try{const s=JSON.parse(localStorage.getItem(CK)||'{}'); col=s.col||{}; hist=s.hist||[]}catch{}
+const save=()=>{try{localStorage.setItem(CK,JSON.stringify({col,hist:hist.slice(-300)}))}catch{}};
+
+function addCard(name){
+  const e=col[name]||(col[name]={c:0,t:0}); e.c++; e.t=Date.now(); hist.push(name);
+  save(); render(); showLast(name); beep();
+}
+function removeOne(name){const e=col[name]; if(!e) return; e.c--; if(e.c<=0) delete col[name]; save(); render()}
+function showLast(name){
+  $('last').hidden=false; $('lastName').textContent=name;
+  $('lastSub').textContent=`You have ${col[name]?col[name].c:0}`;
+  $('lastImg').src='https://api.scryfall.com/cards/named?format=image&version=small&exact='+encodeURIComponent(name);
+  $('last').dataset.name=name;
+}
+function render(){
+  const q=norm($('filter').value), mode=$('sort').value;
+  let rows=Object.entries(col).filter(([n])=>!q||norm(n).includes(q));
+  rows.sort(mode==='n'?(a,b)=>a[0].localeCompare(b[0]):mode==='c'?(a,b)=>b[1].c-a[1].c||a[0].localeCompare(b[0]):(a,b)=>b[1].t-a[1].t);
+  $('list').innerHTML=rows.map(([n,e])=>`<li><span class="c">${e.c}</span><span class="nm">${esc(n)}</span><button data-a="-" data-n="${esc(n)}" aria-label="Remove one">−</button><button data-a="+" data-n="${esc(n)}" aria-label="Add one">+</button></li>`).join('');
+  const all=Object.values(col); const total=all.reduce((s,e)=>s+e.c,0);
+  $('tot').textContent=`${total} card${total===1?'':'s'} · ${all.length} unique`;
+  $('empty').hidden=all.length>0;
+  const ln=$('last').dataset.name; if(ln) $('lastSub').textContent=`You have ${col[ln]?col[ln].c:0}`;
+}
+
+/* ---------- feedback ---------- */
+let actx=null;
+function beep(){
+  try{const o=actx.createOscillator(),g=actx.createGain();o.frequency.value=1046;g.gain.value=.07;o.connect(g).connect(actx.destination);o.start();o.stop(actx.currentTime+.07)}catch{}
+  try{navigator.vibrate&&navigator.vibrate(35)}catch{}
+  flash=performance.now(); drawOv();
+}
+const setStatus=t=>{$('status').textContent=t};
+
+/* ---------- camera overlay geometry ---------- */
+let flash=0;
+function guide(cw,ch){let h=ch*.88,w=h*63/88; if(w>cw*.92){w=cw*.92;h=w*88/63} return {x:(cw-w)/2,y:(ch-h)/2,w,h}}
+const band=g=>({x:g.x+g.w*.045,y:g.y+g.h*.032,w:g.w*.77,h:g.h*.08}); // name area, mana cost excluded
+function drawOv(){
+  const cw=cam.clientWidth,ch=cam.clientHeight,d=devicePixelRatio||1;
+  ov.width=cw*d; ov.height=ch*d; const c=ov.getContext('2d'); c.scale(d,d);
+  const g=guide(cw,ch), b=band(g);
+  c.fillStyle='rgba(0,0,0,.45)'; c.fillRect(0,0,cw,ch); c.clearRect(g.x,g.y,g.w,g.h);
+  c.strokeStyle='rgba(255,255,255,.7)'; c.lineWidth=2; c.strokeRect(g.x,g.y,g.w,g.h);
+  const hot=performance.now()-flash<450;
+  c.strokeStyle=hot?'#5fd28a':'#e0b45a'; c.lineWidth=3; c.strokeRect(b.x,b.y,b.w,b.h);
+  c.fillStyle=hot?'#5fd28a':'#e0b45a'; c.font='600 12px Inter,sans-serif'; c.fillText('Card name here',b.x+2,b.y+b.h+15);
+  if(hot) setTimeout(drawOv,460);
+}
+new ResizeObserver(drawOv).observe(cam);
+
+/* ---------- grab + clean the title strip ---------- */
+function grab(){
+  const cw=cam.clientWidth,ch=cam.clientHeight,vw=video.videoWidth,vh=video.videoHeight;
+  const s=Math.max(cw/vw,ch/vh), ox=(cw-vw*s)/2, oy=(ch-vh*s)/2, b=band(guide(cw,ch));
+  const sx=(b.x-ox)/s, sy=(b.y-oy)/s, sw=b.w/s, sh=b.h/s;
+  const H=60, W=Math.max(40,Math.round(sw*H/sh)), P=14;
+  tmp.width=W; tmp.height=H; tctx.drawImage(video,sx,sy,sw,sh,0,0,W,H);
+  const img=tctx.getImageData(0,0,W,H), px=img.data, N=W*H, gray=new Uint8Array(N), hist=new Uint32Array(256);
+  for(let i=0;i<N;i++){const v=(px[i*4]*.299+px[i*4+1]*.587+px[i*4+2]*.114)|0; gray[i]=v; hist[v]++}
+  // Otsu threshold to decide if text is dark-on-light or light-on-dark
+  let sum=0; for(let i=0;i<256;i++) sum+=i*hist[i];
+  let sB=0,wB=0,max=0,th=127;
+  for(let i=0;i<256;i++){wB+=hist[i]; if(!wB) continue; const wF=N-wB; if(!wF) break; sB+=i*hist[i];
+    const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)**2; if(v>max){max=v;th=i}}
+  let dark=0; for(let i=0;i<N;i++) if(gray[i]<=th) dark++;
+  const inv=dark/N>.5;
+  // contrast stretch between 2nd and 98th percentile
+  let lo=0,hi=255,acc=0; for(let i=0;i<256;i++){acc+=hist[i]; if(acc>N*.02){lo=i;break}}
+  acc=0; for(let i=255;i>=0;i--){acc+=hist[i]; if(acc>N*.02){hi=i;break}}
+  const rng=Math.max(1,hi-lo);
+  for(let i=0;i<N;i++){let v=Math.min(255,Math.max(0,(gray[i]-lo)*255/rng)); if(inv) v=255-v; px[i*4]=px[i*4+1]=px[i*4+2]=v; px[i*4+3]=255}
+  work.width=W+P*2; work.height=H+P*2; wctx.fillStyle='#fff'; wctx.fillRect(0,0,work.width,work.height); wctx.putImageData(img,P,P);
+  return work;
+}
+
+/* ---------- OCR ---------- */
+let worker=null;
+async function initOCR(){
+  worker=await Tesseract.createWorker('eng',1,{logger:m=>{if(m.status==='loading language traineddata'||m.status==='loading tesseract core') $('load').textContent='Loading text reader… '+Math.round((m.progress||0)*100)+'%'}});
+  await worker.setParameters({
+    tessedit_pageseg_mode:Tesseract.PSM.SINGLE_LINE,
+    tessedit_char_whitelist:"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz',-. ",
+    preserve_interword_spaces:'1'
+  });
+}
+async function readOnce(){
+  const {data}=await worker.recognize(grab());
+  const text=(data.text||'').trim();
+  $('raw').textContent=text?`Read: “${text}”`:'Read: nothing yet';
+  return {text,best:matchList(text,1)[0]||null};
+}
+
+/* ---------- scan loop ---------- */
+const ACCEPT=.78, INSTANT=.93;
+let running=false, auto=true, busy=false, locked=null, miss=0, streak={name:null,n:0};
+function handle({best}){
+  if(!best||best.score<.6){
+    if(++miss>=2){locked=null; streak={name:null,n:0}}
+    setStatus(locked?'Ready for the next card':'Looking for a card name…'); return;
+  }
+  miss=0;
+  if(best.name===locked){setStatus(`Logged ${best.name}. Move it out of the frame to count another copy.`);return}
+  streak=best.name===streak.name?{name:best.name,n:streak.n+1}:{name:best.name,n:1};
+  if(best.score>=ACCEPT&&streak.n>=(best.score>=INSTANT?1:2)){
+    addCard(best.name); locked=best.name; streak={name:null,n:0};
+    setStatus(`✓ ${best.name}`);
+  } else setStatus(`Reading… ${best.name}?`);
+}
+async function loop(){
+  if(!running) return;
+  if(auto&&!busy&&video.readyState>=2){busy=true; try{handle(await readOnce())}catch(e){console.error(e)} busy=false}
+  setTimeout(loop,auto?40:250);
+}
+async function tapScan(){
+  if(busy||!running) return; busy=true; setStatus('Reading…');
+  let best=null;
+  try{for(let i=0;i<4;i++){const r=await readOnce(); if(r.best&&(!best||r.best.score>best.score)) best=r.best; if(best&&best.score>=INSTANT) break}}catch(e){console.error(e)}
+  busy=false;
+  if(best&&best.score>=ACCEPT){addCard(best.name); setStatus(`✓ ${best.name}`)}
+  else setStatus(best?`Not sure — best guess was ${best.name}. Try again or add by name.`:'Couldn’t read a name. Check the light and line up the gold box.');
+}
+
+/* ---------- start ---------- */
+let track=null, torch=false;
+$('go').addEventListener('click',async()=>{
+  try{actx=new (window.AudioContext||window.webkitAudioContext)()}catch{}
+  $('go').disabled=true; $('load').textContent='Starting camera…';
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    video.srcObject=stream; await video.play();
+    track=stream.getVideoTracks()[0];
+    try{await track.applyConstraints({advanced:[{focusMode:'continuous'}]})}catch{}
+    const caps=track.getCapabilities?track.getCapabilities():{}; if(caps.torch) $('torchBtn').hidden=false;
+  }catch(e){
+    $('go').disabled=false;
+    $('load').textContent='Camera blocked or unavailable. The page must be opened over https (or localhost), and camera permission allowed.';
+    return;
+  }
+  $('load').textContent='Loading card names and text reader…';
+  try{await Promise.all([loadNames(),initOCR()])}
+  catch(e){$('go').disabled=false; $('load').textContent='Couldn’t load card names or the text reader. Check your connection and try again.'; return}
+  $('start').hidden=true; $('status').hidden=false; setStatus('Looking for a card name…');
+  running=true; drawOv(); loop();
+});
+
+/* ---------- controls ---------- */
+$('autoBtn').addEventListener('click',()=>{
+  auto=!auto; $('autoBtn').textContent='Auto-scan: '+(auto?'on':'off'); $('autoBtn').classList.toggle('on',auto);
+  $('scanBtn').style.display=auto?'none':'block'; setStatus(auto?'Looking for a card name…':'Tap “Scan card” to read one card');
+});
+$('scanBtn').addEventListener('click',tapScan);
+$('torchBtn').addEventListener('click',async()=>{
+  torch=!torch; try{await track.applyConstraints({advanced:[{torch}]})}catch{torch=false}
+  $('torchBtn').classList.toggle('on',torch);
+});
+$('undoBtn').addEventListener('click',()=>{
+  const n=hist.pop(); if(!n){msg('Nothing to undo');return}
+  removeOne(n); locked=null; msg(`Removed one ${n}`);
+});
+$('plusBtn').addEventListener('click',()=>{const n=$('last').dataset.name; if(n) addCard(n)});
+$('wrongBtn').addEventListener('click',()=>{
+  const n=$('last').dataset.name; if(!n) return;
+  if(hist[hist.length-1]===n) hist.pop(); removeOne(n); locked=null;
+  $('last').hidden=true; delete $('last').dataset.name;
+  $('add').value=''; $('add').focus(); suggest(); msg(`Removed ${n}. Type the right name below.`);
+});
+$('list').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  const n=b.dataset.n; if(b.dataset.a==='+'){const x=col[n]; x.c++; x.t=Date.now(); save(); render()} else removeOne(n);
+});
+$('filter').addEventListener('input',render);
+$('sort').addEventListener('change',render);
+
+/* manual add with suggestions */
+function suggest(){
+  const raw=$('add').value, q=norm(raw), out=[];
+  if(q.length>=2){
+    if(!E.length){loadNames().then(suggest).catch(()=>{});return}
+    for(const e of E){if(e.n.startsWith(q)&&!out.includes(e.full)){out.push(e.full); if(out.length>=6) break}}
+    if(out.length<6) for(const m of matchList(raw,8)) if(!out.includes(m.name)&&out.length<6) out.push(m.name);
+  }
+  $('sug').innerHTML=out.map(n=>`<li><button data-n="${esc(n)}">${esc(n)}</button></li>`).join('');
+}
+$('add').addEventListener('input',suggest);
+$('sug').addEventListener('click',e=>{const b=e.target.closest('button'); if(!b) return; addCard(b.dataset.n); $('add').value=''; suggest(); msg(`Added ${b.dataset.n}`)});
+
+/* export */
+let mt=0; function msg(t){$('msg').textContent=t; clearTimeout(mt); mt=setTimeout(()=>$('msg').textContent='',3500)}
+const sorted=()=>Object.entries(col).sort((a,b)=>a[0].localeCompare(b[0]));
+$('csvBtn').addEventListener('click',()=>{
+  const csv='Count,Name\n'+sorted().map(([n,e])=>`${e.c},"${n.replace(/"/g,'""')}"`).join('\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download='mtg-collection.csv'; document.body.appendChild(a); a.click(); a.remove();
+});
+$('copyBtn').addEventListener('click',async()=>{
+  const txt=sorted().map(([n,e])=>`${e.c} ${n}`).join('\n');
+  try{await navigator.clipboard.writeText(txt); msg('Copied. Paste into Moxfield, Archidekt or a note.')}catch{msg('Copy was blocked by the browser')}
+});
+$('clearBtn').addEventListener('click',()=>{
+  if(!Object.keys(col).length) return;
+  if(confirm('Delete your whole collection from this phone? Download the CSV first if you want a backup.')){col={};hist=[];save();render();$('last').hidden=true;msg('Collection cleared')}
+});
+
+render();
+if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+  $('load').textContent='The camera can’t start here. This page has to be opened from an https web address (for example your GitHub Pages link), not as a file saved on your phone.';
+  $('load').style.color='var(--bad)';
+}
+}
+</script>
+</body>
+</html>
