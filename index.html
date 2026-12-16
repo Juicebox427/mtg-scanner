@@ -16,6 +16,7 @@ button.pri{background:var(--gold);color:#1a1408;border-color:var(--gold)}
 button.on{border-color:var(--gold);color:var(--gold)}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 12px;width:100%}
+[hidden]{display:none!important}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -134,7 +135,7 @@ function build(names){
     for(const face of full.split(' // ')){
       const n=norm(face); if(!n) continue;
       const id=E.length, t=tris(n);
-      E.push({n,full,k:t.size});
+      E.push({n,full,k:t.size,dfc:full.includes(' // ')});
       for(const g of t){let a=IDX.get(g); if(!a) IDX.set(g,a=[]); a.push(id)}
     }
   }
@@ -161,6 +162,7 @@ function matchList(raw,k=1){
     if(q.length>n.length+1){ // stray text before/after the name
       s=Math.max(s,sim(q.slice(0,n.length),n)*.96,sim(q.slice(-n.length),n)*.96);
     }
+    if(E[id].dfc) s*=.995; // prefer a normal card over a back face with the same name
     const f=E[id].full; if(!best.has(f)||best.get(f)<s) best.set(f,s);
   }
   return [...best].map(([name,score])=>({name,score})).sort((a,b)=>b.score-a.score).slice(0,k);
@@ -360,6 +362,7 @@ function suggest(){
   if(q.length>=2){
     if(!E.length){loadNames().then(suggest).catch(()=>{});return}
     for(const e of E){if(e.n.startsWith(q)&&!out.includes(e.full)){out.push(e.full); if(out.length>=6) break}}
+    out.sort((a,b)=>a.includes(' // ')-b.includes(' // '));
     if(out.length<6) for(const m of matchList(raw,8)) if(!out.includes(m.name)&&out.length<6) out.push(m.name);
   }
   $('sug').innerHTML=out.map(n=>`<li><button data-n="${esc(n)}">${esc(n)}</button></li>`).join('');
