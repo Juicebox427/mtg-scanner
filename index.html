@@ -35,6 +35,13 @@ h1{font:700 20px/1 Cinzel,serif;margin:0;color:var(--gold)}
 #ctl{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;padding:10px 16px;max-width:640px;margin:0 auto}
 #ctl button{flex:1 1 auto}
 #scanBtn{display:none}
+#ask{position:absolute;left:8px;right:8px;bottom:8px;background:#1f1a16f2;border:1px solid var(--gold);border-radius:12px;padding:10px 12px}
+#askQ{font-weight:700;margin-bottom:8px}
+#askBtns{display:flex;flex-wrap:wrap;gap:8px}
+#askBtns button{flex:1 1 auto}
+#opts{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 10px;max-width:640px;margin:0 auto;align-items:center}
+#opts label{color:var(--mute);font-size:14px}
+#opts select{width:auto;flex:1 1 160px}
 </style>
 <header>
   <h1>Card Scanner</h1>
@@ -44,6 +51,10 @@ h1{font:700 20px/1 Cinzel,serif;margin:0;color:var(--gold)}
   <video id="video" playsinline muted autoplay></video>
   <canvas id="ov"></canvas>
   <div id="status" hidden>Starting…</div>
+  <div id="ask" hidden>
+    <div id="askQ"></div>
+    <div id="askBtns"></div>
+  </div>
   <div id="start">
     <p>Hold a card inside the frame. Only the name bar at the top is read, then matched against every Magic card name.</p>
     <button class="pri" id="go">Start scanning</button>
@@ -55,6 +66,15 @@ h1{font:700 20px/1 Cinzel,serif;margin:0;color:var(--gold)}
   <button id="scanBtn" class="pri">Scan card</button>
   <button id="torchBtn" hidden>Light</button>
   <button id="undoBtn">Undo last</button>
+</div>
+<div id="opts">
+  <label for="acc">Accuracy</label>
+  <select id="acc">
+    <option value="fast">Fast (2 matching reads)</option>
+    <option value="strict" selected>Strict (3 matching reads)</option>
+    <option value="max">Maximum (4 matching reads)</option>
+  </select>
+  <button id="confBtn">Confirm each card: off</button>
 </div>
 
 <style>
@@ -163,9 +183,9 @@ function matchList(raw,k=1){
       s=Math.max(s,sim(q.slice(0,n.length),n)*.96,sim(q.slice(-n.length),n)*.96);
     }
     if(E[id].dfc) s*=.995; // prefer a normal card over a back face with the same name
-    const f=E[id].full; if(!best.has(f)||best.get(f)<s) best.set(f,s);
+    const f=E[id].full; if(!best.has(f)||best.get(f).s<s) best.set(f,{s,face:n});
   }
-  return [...best].map(([name,score])=>({name,score})).sort((a,b)=>b.score-a.score).slice(0,k);
+  return [...best].map(([name,v])=>({name,score:v.s,face:v.face})).sort((a,b)=>b.score-a.score).slice(0,k);
 }
 
 /* ---------- load card names (cached for 12 days) ---------- */
@@ -234,7 +254,8 @@ function drawOv(){
 new ResizeObserver(drawOv).observe(cam);
 
 /* ---------- grab + clean the title strip ---------- */
-function grab(){
+let prevGray=null, readN=0;
+function grab(variant=0){
   const cw=cam.clientWidth,ch=cam.clientHeight,vw=video.videoWidth,vh=video.videoHeight;
   const s=Math.max(cw/vw,ch/vh), ox=(cw-vw*s)/2, oy=(ch-vh*s)/2, b=band(guide(cw,ch));
   const sx=(b.x-ox)/s, sy=(b.y-oy)/s, sw=b.w/s, sh=b.h/s;
@@ -249,13 +270,18 @@ function grab(){
     const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)**2; if(v>max){max=v;th=i}}
   let dark=0; for(let i=0;i<N;i++) if(gray[i]<=th) dark++;
   const inv=dark/N>.5;
+  // motion: compare with the previous frame's strip
+  let motion=0;
+  if(prevGray&&prevGray.length===N){let d=0;for(let i=0;i<N;i+=3)d+=Math.abs(gray[i]-prevGray[i]);motion=d/(N/3)}
+  else motion=99;
+  prevGray=gray;
   // contrast stretch between 2nd and 98th percentile
   let lo=0,hi=255,acc=0; for(let i=0;i<256;i++){acc+=hist[i]; if(acc>N*.02){lo=i;break}}
   acc=0; for(let i=255;i>=0;i--){acc+=hist[i]; if(acc>N*.02){hi=i;break}}
   const rng=Math.max(1,hi-lo);
-  for(let i=0;i<N;i++){let v=Math.min(255,Math.max(0,(gray[i]-lo)*255/rng)); if(inv) v=255-v; px[i*4]=px[i*4+1]=px[i*4+2]=v; px[i*4+3]=255}
+  for(let i=0;i<N;i++){let v=variant?(gray[i]>th?255:0):Math.min(255,Math.max(0,(gray[i]-lo)*255/rng)); if(inv) v=255-v; px[i*4]=px[i*4+1]=px[i*4+2]=v; px[i*4+3]=255}
   work.width=W+P*2; work.height=H+P*2; wctx.fillStyle='#fff'; wctx.fillRect(0,0,work.width,work.height); wctx.putImageData(img,P,P);
-  return work;
+  return {canvas:work,motion};
 }
 
 /* ---------- OCR ---------- */
@@ -269,40 +295,67 @@ async function initOCR(){
   });
 }
 async function readOnce(){
-  const {data}=await worker.recognize(grab());
-  const text=(data.text||'').trim();
-  $('raw').textContent=text?`Read: “${text}”`:'Read: nothing yet';
-  return {text,best:matchList(text,1)[0]||null};
+  const variant=readN++%2; // alternate plain and high-contrast versions of the strip
+  const g=grab(variant);
+  const {data}=await worker.recognize(g.canvas);
+  const text=(data.text||'').trim(), conf=data.confidence||0;
+  const list=matchList(text,6), best=list[0]||null;
+  const second=best?list.find(m=>m.face!==best.face)||null:null; // closest card with a different name
+  // how many letters closer the best card is than the next-closest different card
+  const margin=!best?0:best.score===1?99:(best.score-(second?second.score:0))*Math.max(best.face.length,norm(text).length);
+  $('raw').textContent=text?`Read: “${text}” · ${Math.round(conf)}% sure`+(best?` · ${best.name} ${Math.round(best.score*100)}%`:''):'Read: nothing yet';
+  return {text,conf,best,margin,alts:list.filter(m=>!best||m.face!==best.face).slice(0,2),motion:g.motion};
 }
 
 /* ---------- scan loop ---------- */
-const ACCEPT=.78, INSTANT=.93;
-let running=false, auto=true, busy=false, locked=null, miss=0, streak={name:null,n:0};
-function handle({best}){
-  if(!best||best.score<.6){
+const LEVELS={fast:{reads:2,min:.8,margin:1,conf:45},strict:{reads:3,min:.85,margin:1.5,conf:55},max:{reads:4,min:.9,margin:2.5,conf:65}};
+let level='strict', confirmMode=false;
+try{const o=JSON.parse(localStorage.getItem('mtgscan.opts')||'{}'); if(LEVELS[o.level]) level=o.level; confirmMode=!!o.confirm}catch{}
+const saveOpts=()=>{try{localStorage.setItem('mtgscan.opts',JSON.stringify({level,confirm:confirmMode}))}catch{}};
+const MOVING=22; // average brightness change between frames that counts as "card still moving"
+let running=false, auto=true, busy=false, locked=null, miss=0, streak={name:null,n:0}, asking=false;
+const good=r=>{const L=LEVELS[level];return r.best&&r.best.score>=L.min&&r.margin>=L.margin&&r.conf>=L.conf};
+function accept(r){
+  if(confirmMode){askConfirm(r);return}
+  addCard(r.best.name); locked=r.best.name; setStatus(`✓ ${r.best.name}`);
+}
+function askConfirm(r){
+  asking=true; $('status').hidden=true; $('ask').hidden=false;
+  $('askQ').textContent=`Add ${r.best.name}?`;
+  const opts=[{n:r.best.name,t:'Add',pri:1},...r.alts.map(a=>({n:a.name,t:a.name})),{n:'',t:'Skip'}];
+  $('askBtns').innerHTML=opts.map(o=>`<button ${o.pri?'class="pri"':''} data-n="${esc(o.n)}">${esc(o.t)}</button>`).join('');
+}
+$('askBtns').addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b) return;
+  const n=b.dataset.n; if(n){addCard(n); locked=n; setStatus(`✓ ${n}`)} else {locked=streak.name||locked; setStatus('Skipped. Move the card away to try again.')}
+  streak={name:null,n:0}; asking=false; $('ask').hidden=true; $('status').hidden=false;
+});
+function handle(r){
+  if(r.motion>MOVING){streak={name:null,n:0}; setStatus('Hold the card steady…'); return}
+  if(!r.best||r.best.score<.6){
     if(++miss>=2){locked=null; streak={name:null,n:0}}
     setStatus(locked?'Ready for the next card':'Looking for a card name…'); return;
   }
   miss=0;
-  if(best.name===locked){setStatus(`Logged ${best.name}. Move it out of the frame to count another copy.`);return}
-  streak=best.name===streak.name?{name:best.name,n:streak.n+1}:{name:best.name,n:1};
-  if(best.score>=ACCEPT&&streak.n>=(best.score>=INSTANT?1:2)){
-    addCard(best.name); locked=best.name; streak={name:null,n:0};
-    setStatus(`✓ ${best.name}`);
-  } else setStatus(`Reading… ${best.name}?`);
+  if(r.best.name===locked){setStatus(`Logged ${r.best.name}. Move it out of the frame to count another copy.`);return}
+  if(!good(r)){streak={name:null,n:0}; setStatus(`Not sure yet… ${r.best.name}?`); return}
+  streak=r.best.name===streak.name?{name:r.best.name,n:streak.n+1}:{name:r.best.name,n:1};
+  const need=LEVELS[level].reads;
+  if(streak.n>=need){streak={name:null,n:0}; accept(r)}
+  else setStatus(`Checking ${r.best.name}… ${streak.n}/${need}`);
 }
 async function loop(){
   if(!running) return;
-  if(auto&&!busy&&video.readyState>=2){busy=true; try{handle(await readOnce())}catch(e){console.error(e)} busy=false}
+  if(auto&&!busy&&!asking&&video.readyState>=2){busy=true; try{handle(await readOnce())}catch(e){console.error(e)} busy=false}
   setTimeout(loop,auto?40:250);
 }
 async function tapScan(){
-  if(busy||!running) return; busy=true; setStatus('Reading…');
-  let best=null;
-  try{for(let i=0;i<4;i++){const r=await readOnce(); if(r.best&&(!best||r.best.score>best.score)) best=r.best; if(best&&best.score>=INSTANT) break}}catch(e){console.error(e)}
+  if(busy||asking||!running) return; busy=true; setStatus('Reading…');
+  const need=LEVELS[level].reads, votes=new Map(); let last=null, winner=null;
+  try{for(let i=0;i<need*3&&!winner;i++){const r=await readOnce(); if(!good(r)) continue; const v=(votes.get(r.best.name)||0)+1; votes.set(r.best.name,v); last=r; if(v>=need) winner=r}}catch(e){console.error(e)}
   busy=false;
-  if(best&&best.score>=ACCEPT){addCard(best.name); setStatus(`✓ ${best.name}`)}
-  else setStatus(best?`Not sure — best guess was ${best.name}. Try again or add by name.`:'Couldn’t read a name. Check the light and line up the gold box.');
+  if(winner){locked=null; accept(winner)}
+  else setStatus(last?`Not sure. Best guess ${last.best.name}. Try again, or add it by name.`:'Couldn’t read a name. Check the light and line up the gold box.');
 }
 
 /* ---------- start ---------- */
@@ -334,6 +387,11 @@ $('autoBtn').addEventListener('click',()=>{
   $('scanBtn').style.display=auto?'none':'block'; setStatus(auto?'Looking for a card name…':'Tap “Scan card” to read one card');
 });
 $('scanBtn').addEventListener('click',tapScan);
+$('acc').value=level;
+$('acc').addEventListener('change',()=>{level=$('acc').value; streak={name:null,n:0}; saveOpts()});
+const showConf=()=>{$('confBtn').textContent='Confirm each card: '+(confirmMode?'on':'off'); $('confBtn').classList.toggle('on',confirmMode)};
+showConf();
+$('confBtn').addEventListener('click',()=>{confirmMode=!confirmMode; showConf(); saveOpts()});
 $('torchBtn').addEventListener('click',async()=>{
   torch=!torch; try{await track.applyConstraints({advanced:[{torch}]})}catch{torch=false}
   $('torchBtn').classList.toggle('on',torch);
